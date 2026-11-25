@@ -3,6 +3,7 @@
 A custom Home Assistant integration for **Qubo video doorbells** (Hero Electronix), built on the
 [qubopy](https://github.com/selvakk2k/qubopy) library. It gives you a real-time **doorbell ring**
 sensor, **motion** events, and the **visitor snapshot** that Qubo uploads when someone rings.
+It also exposes an on-demand **live camera** on the same device.
 
 > **Unofficial.** Not affiliated with or endorsed by Qubo / Hero Electronix. It uses Qubo's cloud
 > (REST + MQTT) via qubopy, so it can break if Qubo changes their service.
@@ -11,7 +12,7 @@ sensor, **motion** events, and the **visitor snapshot** that Qubo uploads when s
 
 | Device | Model | Status |
 |---|---|---|
-| Qubo Video Doorbell Pro | HCD04C | ✅ ring, snapshot, motion photo & clip, events |
+| Qubo Video Doorbell Pro | HCD04C | ✅ ring, snapshot, motion photo & clip, events; live camera prototype verified on HA 2026.11.3 |
 
 Other Qubo cameras/doorbells (HCD01, HCP, HCO series) may work for events; reports welcome.
 
@@ -40,11 +41,40 @@ there revokes access (Home Assistant will then ask you to sign in again).
 
 | Entity | Description |
 |---|---|
+| `camera.<name>_live_stream` | On-demand cloud video, linked to the existing device; supports camera on/off |
 | `binary_sensor.<name>_ring` | Turns **on for 15 s** when the button is pressed |
 | `binary_sensor.<name>_motion` | Pulses on motion / person events (if enabled in the Qubo app) |
 | `image.<name>_last_visitor` | Photo of the most recent visitor — downloaded and stored locally (`config/qubo_doorbell/`), so it survives link expiry and restarts until the next ring replaces it |
 | `sensor.<name>_last_event` | The latest raw event (`service / event`) with parameters as attributes — handy for debugging |
 | `sensor.<name>_snapshot_history` | Number of photos kept in the snapshot history; size, limit, folder, oldest/newest as attributes |
+
+## Live video
+
+Open the device's **Live stream** camera, or add a Picture Glance/Picture Entity
+card with **Camera view: Live**. See
+[`examples/doorbell_live_card.yaml`](examples/doorbell_live_card.yaml) for a card
+with live video and the existing device entities. Replace the example IDs with
+those on your device page; entity IDs depend on your area and device names.
+
+Home Assistant opens an authenticated Qubo cloud RTSPS session using TCP and
+serves video through its built-in `stream` integration. No go2rtc add-on or
+public port forwarding is required. Opening a live card starts video; use a
+static preview and tap to open the camera if you prefer viewing only on demand.
+The preview is the **last visitor photo**, not a fresh live frame, and may be
+unavailable until the first snapshot has been saved.
+
+- Qubo's cloud relay permits one upstream consumer. Close live viewing in the
+  Qubo app before opening Home Assistant. This is not a guaranteed 24/7 feed.
+- Motion photos/clips are skipped while HA is starting or serving live video.
+  If a motion capture is already running, retry live viewing after it finishes.
+- Turn the camera **off**, then **on**, to stop the HA consumer and reconnect
+  with a fresh URL. HA's stream worker also stops after its normal idle timeout.
+- Cloud teardown is best effort: qubopy 0.2.0 returned `False` during the hardware
+  probe, so a server-side stop acknowledgement is not guaranteed.
+- Browser playback was verified on HCD04C / HA 2026.11.3. Audio, other models,
+  prolonged viewing, and reopening after idle/URL expiry need hardware coverage.
+
+See [validation details and remaining coverage](docs/live-stream-testing.md).
 
 ## Snapshot history (optional, off by default)
 
@@ -98,7 +128,7 @@ adds the visitor photo a few seconds later.
 - The integration only subscribes to Qubo's `monitor` MQTT topics (no control channel).
 
 ## Not (yet) supported
-- Live video stream (Qubo's cloud stream allows one viewer at a time).
+- Continuous recording / guaranteed 24/7 live video.
 - Answering / two-way talk.
 
 ## Credits
