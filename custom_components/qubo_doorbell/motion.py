@@ -128,6 +128,7 @@ class MotionCapture:
         self._last_viewer = 0.0
         self._last_grab = 0.0
         self._busy = False
+        device._ha_motion_capture = self
 
     @callback
     def handle(self, data: dict[str, Any]) -> None:
@@ -159,6 +160,9 @@ class MotionCapture:
             return
         if now - self._last_ring < RING_SNAPSHOT_WINDOW or now - self._last_viewer < VIEWER_GRACE:
             return
+        live = getattr(self.device, "_ha_live_camera", None)
+        if live is not None and live.has_active_viewer:
+            return  # the cloud relay permits only one consumer
         self._busy = True
         self._last_grab = now
         seconds = int(opts.get(CONF_VIDEO_SECONDS, DEFAULT_VIDEO_SECONDS)) if want_video else 0

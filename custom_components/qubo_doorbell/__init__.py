@@ -21,7 +21,7 @@ from .entity import is_camera_like
 from .motion import MotionCapture
 
 _LOGGER = logging.getLogger(__name__)
-PLATFORMS = [Platform.SENSOR, Platform.BINARY_SENSOR, Platform.IMAGE]
+PLATFORMS = [Platform.SENSOR, Platform.BINARY_SENSOR, Platform.IMAGE, Platform.CAMERA]
 
 
 class QuboRuntime:

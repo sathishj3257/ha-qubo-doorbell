@@ -5,6 +5,9 @@
     "@sathishj3257"
   ],
   "config_flow": true,
+  "dependencies": [
+    "stream"
+  ],
   "documentation": "https://github.com/sathishj3257/ha-qubo-doorbell",
   "iot_class": "cloud_push",
   "issue_tracker": "https://github.com/sathishj3257/ha-qubo-doorbell/issues",

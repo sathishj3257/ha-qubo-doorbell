@@ -1,0 +1,20 @@
+# Replace entity IDs with the ones shown on your Qubo device page.
+type: vertical-stack
+cards:
+  - type: picture-glance
+    title: Front door
+    camera_image: camera.doorbell_live_stream
+    camera_view: live
+    entities:
+      - binary_sensor.doorbell_ring
+      - binary_sensor.doorbell_motion
+  - type: entities
+    title: Doorbell
+    show_header_toggle: false
+    entities:
+      - camera.doorbell_live_stream
+      - binary_sensor.doorbell_ring
+      - binary_sensor.doorbell_motion
+      - image.doorbell_last_visitor
+      - sensor.doorbell_last_event
+      - sensor.doorbell_snapshot_history
