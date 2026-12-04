@@ -24,16 +24,19 @@ from .const import (
     CONF_MOTION_SNAPSHOTS,
     CONF_VIDEO_ENABLED,
     CONF_VIDEO_SECONDS,
+    CONF_VIDEO_SKIP_STILL,
     DEFAULT_HISTORY_ENABLED,
     DEFAULT_MOTION_COOLDOWN,
     DEFAULT_MOTION_SNAPSHOTS,
     DEFAULT_VIDEO_ENABLED,
     DEFAULT_VIDEO_SECONDS,
+    DEFAULT_VIDEO_SKIP_STILL,
     DOMAIN,
     MOTION_CAUSES,
     RING_SNAPSHOT_WINDOW,
     VIEWER_GRACE,
 )
+from . import clipcheck
 from .history import async_save_clip_to_history, async_save_to_history
 
 _LOGGER = logging.getLogger(__name__)
@@ -46,24 +49,45 @@ def _redact(text: str) -> str:
     return re.sub(r"\w+://\S+", "<url>", text)
 
 
-async def _grab_frame(url: str) -> bytes | None:
-    proc = await asyncio.create_subprocess_exec(
-        "ffmpeg", "-hide_banner", "-loglevel", "error",
-        "-rtsp_transport", "tcp", "-i", url,
-        "-frames:v", "1", "-q:v", "4", "-update", "1", "-f", "image2", "-c:v", "mjpeg", "pipe:1",
-        stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
-    )
+async def _run_ffmpeg(args: list[str], stdout: int, timeout: float) -> tuple[int, bytes, bytes] | None:
+    """Run ffmpeg; returns (returncode, stdout, stderr), or None on timeout.
+
+    The process is killed on timeout *and* on cancellation (HA stop, entry
+    unload), so it never outlives us holding Qubo's single live-stream slot.
+    """
+    proc = await asyncio.create_subprocess_exec(*args, stdout=stdout, stderr=asyncio.subprocess.PIPE)
     try:
-        data, err = await asyncio.wait_for(proc.communicate(), timeout=GRAB_TIMEOUT)
+        out, err = await asyncio.wait_for(proc.communicate(), timeout=timeout)
     except asyncio.TimeoutError:
-        proc.kill()
-        await proc.wait()
+        return None
+    finally:
+        if proc.returncode is None:
+            try:
+                proc.kill()
+            except ProcessLookupError:
+                pass
+            await asyncio.shield(proc.wait())
+    return proc.returncode, out or b"", err or b""
+
+
+async def _grab_frame(url: str) -> bytes | None:
+    res = await _run_ffmpeg(
+        [
+            "ffmpeg", "-hide_banner", "-loglevel", "error",
+            "-rtsp_transport", "tcp", "-i", url,
+            "-frames:v", "1", "-q:v", "4", "-update", "1", "-f", "image2", "-c:v", "mjpeg", "pipe:1",
+        ],
+        asyncio.subprocess.PIPE,
+        GRAB_TIMEOUT,
+    )
+    if res is None:
         _LOGGER.warning("Qubo motion photo: stream did not deliver a frame within %ss", GRAB_TIMEOUT)
         return None
-    if proc.returncode != 0 or data[:3] != b"\xff\xd8\xff" or len(data) > MAX_FRAME_BYTES:
+    rc, data, err = res
+    if rc != 0 or data[:3] != b"\xff\xd8\xff" or len(data) > MAX_FRAME_BYTES:
         _LOGGER.warning(
             "Qubo motion photo: ffmpeg failed (rc=%s, %d bytes): %s",
-            proc.returncode, len(data), _redact(err.decode(errors="replace"))[-300:],
+            rc, len(data), _redact(err.decode(errors="replace"))[-300:],
         )
         return None
     return data
@@ -97,20 +121,15 @@ async def _record(url: str, seconds: int, jpg: str | None, mp4: str) -> bool:
         "-c:v", "copy", "-c:a", "aac", "-b:a", "64k",
         "-movflags", "+faststart", "-f", "mp4", mp4,
     ]
-    proc = await asyncio.create_subprocess_exec(
-        *args, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE
-    )
-    try:
-        _out, err = await asyncio.wait_for(proc.communicate(), timeout=seconds + GRAB_TIMEOUT)
-    except asyncio.TimeoutError:
-        proc.kill()
-        await proc.wait()
+    res = await _run_ffmpeg(args, asyncio.subprocess.DEVNULL, seconds + GRAB_TIMEOUT)
+    if res is None:
         _LOGGER.warning("Qubo motion clip: recording did not finish in time")
         return False
-    if proc.returncode != 0:
+    rc, _out, err = res
+    if rc != 0:
         _LOGGER.warning(
             "Qubo motion clip: ffmpeg failed (rc=%s): %s",
-            proc.returncode, _redact(err.decode(errors="replace"))[-300:],
+            rc, _redact(err.decode(errors="replace"))[-300:],
         )
         return False
     return True
@@ -162,9 +181,20 @@ class MotionCapture:
         self._busy = True
         self._last_grab = now
         seconds = int(opts.get(CONF_VIDEO_SECONDS, DEFAULT_VIDEO_SECONDS)) if want_video else 0
-        self.hass.async_create_background_task(
-            self._async_capture(kind, want_photo, seconds), f"{DOMAIN} motion capture"
+        # Entry-scoped so a reload/unload cancels an in-flight capture (and its ffmpeg).
+        self.entry.async_create_background_task(
+            self.hass, self._async_capture(kind, want_photo, seconds), f"{DOMAIN} motion capture"
         )
+
+    async def _async_clip_is_still(self, mp4: str) -> bool:
+        """True only if the clip was checked and nothing moved. Any doubt keeps the clip."""
+        res = await _run_ffmpeg(clipcheck.ffmpeg_args(mp4), asyncio.subprocess.PIPE, GRAB_TIMEOUT)
+        if res is None or res[0] != 0 or not res[1]:
+            _LOGGER.debug("Qubo clip motion check failed; keeping the clip")
+            return False
+        peak = await self.hass.async_add_executor_job(clipcheck.peak_change_percent, res[1])
+        _LOGGER.debug("Qubo clip motion check: peak %.2f%% of pixels changed", peak)
+        return peak < clipcheck.KEEP_PERCENT
 
     async def _async_capture(self, kind: str, want_photo: bool, seconds: int) -> None:
         when = dt_util.now()
@@ -174,10 +204,13 @@ class MotionCapture:
         stem = os.path.join(tmp_dir, f"{self.uuid}_{int(started * 1000)}")
         jpg, mp4 = (f"{stem}.jpg" if want_photo else None), f"{stem}.mp4"
         clip_ok = False
+        clip_moved = False
         try:
-            url = await self.device.start_stream(quality="high")
-            if url:
-                if seconds:
+            try:
+                url = await self.device.start_stream(quality="high")
+                if not url:
+                    _LOGGER.debug("Qubo %s capture: no stream URL returned", kind)
+                elif seconds:
                     await self.hass.async_add_executor_job(lambda: os.makedirs(tmp_dir, exist_ok=True))
                     clip_ok = await _record(str(url), seconds, jpg, mp4)
                     if jpg:
@@ -186,19 +219,26 @@ class MotionCapture:
                             photo = None
                 else:
                     photo = await _grab_frame(str(url))
-        except Exception as err:  # noqa: BLE001
-            _LOGGER.warning("Qubo motion capture failed: %s", _redact(f"{type(err).__name__}: {err}"))
+            except Exception as err:  # noqa: BLE001
+                _LOGGER.warning("Qubo motion capture failed: %s", _redact(f"{type(err).__name__}: {err}"))
+            finally:
+                try:
+                    await self.device.stop_stream()
+                except Exception:  # noqa: BLE001
+                    pass  # best effort; Qubo closes the session when the socket drops
+                self._busy = False
+            _LOGGER.debug("Qubo %s capture finished in %.1fs", kind, time.monotonic() - started)
+            if photo:
+                await async_save_to_history(self.hass, self.entry.entry_id, photo, "jpg", kind, when)
+            if clip_ok and self.entry.options.get(CONF_VIDEO_SKIP_STILL, DEFAULT_VIDEO_SKIP_STILL):
+                if await self._async_clip_is_still(mp4):
+                    _LOGGER.info("Qubo %s clip discarded: nothing moved once the stream was live", kind)
+                    clip_ok = False
+            if clip_ok:
+                clip_moved = bool(
+                    await async_save_clip_to_history(self.hass, self.entry.entry_id, mp4, kind, when)
+                )
         finally:
-            try:
-                await self.device.stop_stream()
-            except Exception:  # noqa: BLE001
-                pass  # best effort; Qubo closes the session when the socket drops
-            self._busy = False
-        _LOGGER.debug("Qubo %s capture finished in %.1fs", kind, time.monotonic() - started)
-        if photo:
-            await async_save_to_history(self.hass, self.entry.entry_id, photo, "jpg", kind, when)
-        if clip_ok:
-            if await async_save_clip_to_history(self.hass, self.entry.entry_id, mp4, kind, when):
-                return
-        if seconds:
-            await self.hass.async_add_executor_job(_cleanup, mp4, *( [jpg] if jpg else [] ))
+            # Runs on success, failure and cancellation, so no partial files pile up in tmp.
+            if seconds and not clip_moved:
+                await self.hass.async_add_executor_job(_cleanup, mp4, *([jpg] if jpg else []))

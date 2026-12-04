@@ -37,3 +37,6 @@ CONF_VIDEO_MAX_MB = "video_max_mb"
 DEFAULT_VIDEO_ENABLED = False
 DEFAULT_VIDEO_SECONDS = 15
 DEFAULT_VIDEO_MAX_MB = 500
+# Drop clips where nothing moves (the photo is still kept); see clipcheck.py
+CONF_VIDEO_SKIP_STILL = "video_skip_still"
+DEFAULT_VIDEO_SKIP_STILL = True

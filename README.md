@@ -59,6 +59,7 @@ Settings → Devices & services → **Qubo Doorbell** → **Configure**:
 | Minimum gap between motion photos (seconds) | 60 | At most one motion capture per this many seconds |
 | Also save short video clips on motion / person | off | Record a clip from the same stream session |
 | Clip length (seconds) | 15 | 5–60 |
+| Discard clips where nothing moves | on | Drop a clip if nothing moves once the live video starts; the photo is still kept |
 | Video size limit (MB) | 500 | Separate cap for clips; oldest clips deleted first |
 
 Photos and clips are saved as `media/<folder>/<YYYY-MM-DD>/<HH-MM-SS> <kind>.jpg` / `.mp4`, where kind is
@@ -70,6 +71,12 @@ path on the doorbell), so the integration briefly opens Qubo's cloud live stream
 the clip (video copied without re-encoding, audio as AAC) and the photo is its first frame. It skips the grab during a ring (the ring
 already gives a photo) and while the Qubo app was viewing in the last 30 s, because Qubo's cloud stream
 allows only one viewer.
+
+**Why many clips look empty.** The cloud stream opens with one buffered frame from about the alert time,
+then live video starts 1–4 s later. Someone walking past is often gone by then, so the clip shows an empty
+doorway while the photo (that first frame) still caught them. On a day of HCD04C recordings 76 of 88 clips
+had no movement at all, and the `motion`/`person` label didn't tell them apart. With *Discard clips where
+nothing moves* on, those clips are dropped after a quick ffmpeg check and only the photo is saved.
 
 Every real-time event is also fired on the Home Assistant bus as **`qubo_event`**, so you can trigger
 automations on anything the doorbell sends.

@@ -40,6 +40,7 @@
           "motion_cooldown": "Minimum gap between motion photos (seconds)",
           "video_enabled": "Also save short video clips on motion / person",
           "video_seconds": "Clip length (seconds)",
+          "video_skip_still": "Discard clips where nothing moves (the photo is still kept)",
           "video_max_mb": "Video size limit (MB)"
         }
       }
