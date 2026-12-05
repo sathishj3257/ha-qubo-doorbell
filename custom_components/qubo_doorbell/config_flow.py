@@ -24,6 +24,8 @@ from .const import (
     CONF_VIDEO_MAX_MB,
     CONF_VIDEO_SECONDS,
     CONF_VIDEO_SKIP_STILL,
+    CONF_VISION_SKIP_EMPTY,
+    CONF_VISION_URL,
     DEFAULT_HISTORY_ENABLED,
     DEFAULT_HISTORY_FOLDER,
     DEFAULT_HISTORY_MAX_MB,
@@ -33,6 +35,8 @@ from .const import (
     DEFAULT_VIDEO_MAX_MB,
     DEFAULT_VIDEO_SECONDS,
     DEFAULT_VIDEO_SKIP_STILL,
+    DEFAULT_VISION_SKIP_EMPTY,
+    DEFAULT_VISION_URL,
     DOMAIN,
 )
 from .history import valid_folder
@@ -117,8 +121,11 @@ class QuboOptionsFlow(OptionsFlow):
         errors: dict[str, str] = {}
         if user_input is not None:
             user_input[CONF_HISTORY_FOLDER] = user_input[CONF_HISTORY_FOLDER].strip()
+            user_input[CONF_VISION_URL] = (user_input.get(CONF_VISION_URL) or "").strip().rstrip("/")
             if not valid_folder(user_input[CONF_HISTORY_FOLDER]):
                 errors[CONF_HISTORY_FOLDER] = "invalid_folder"
+            elif user_input[CONF_VISION_URL] and not user_input[CONF_VISION_URL].startswith(("http://", "https://")):
+                errors[CONF_VISION_URL] = "invalid_url"
             else:
                 return self.async_create_entry(data=user_input)
         o = {**self.config_entry.options, **(user_input or {})}
@@ -143,6 +150,13 @@ class QuboOptionsFlow(OptionsFlow):
                 vol.Required(CONF_VIDEO_MAX_MB, default=o.get(CONF_VIDEO_MAX_MB, DEFAULT_VIDEO_MAX_MB)): vol.All(
                     vol.Coerce(int), vol.Range(min=50, max=100000)
                 ),
+                vol.Optional(
+                    CONF_VISION_URL,
+                    description={"suggested_value": o.get(CONF_VISION_URL, DEFAULT_VISION_URL)},
+                ): str,
+                vol.Required(
+                    CONF_VISION_SKIP_EMPTY, default=o.get(CONF_VISION_SKIP_EMPTY, DEFAULT_VISION_SKIP_EMPTY)
+                ): bool,
             }
         )
         return self.async_show_form(step_id="init", data_schema=schema, errors=errors)

@@ -45,6 +45,11 @@ there revokes access (Home Assistant will then ask you to sign in again).
 | `image.<name>_last_visitor` | Photo of the most recent visitor — downloaded and stored locally (`config/qubo_doorbell/`), so it survives link expiry and restarts until the next ring replaces it |
 | `sensor.<name>_last_event` | The latest raw event (`service / event`) with parameters as attributes — handy for debugging |
 | `sensor.<name>_snapshot_history` | Number of photos kept in the snapshot history; size, limit, folder, oldest/newest as attributes |
+| `sensor.<name>_last_visitor` | Who was in the last motion photo: enrolled names, `person`, `nobody` (with the vision app), or Qubo's own label |
+| `sensor.<name>_last_known_visitor` | The last enrolled person recognised at the door, with `seen_at` and the photo (vision app) |
+| `sensor.<name>_<person>_last_seen` | One timestamp per enrolled person: when they were last recognised (vision app) |
+| `select.<name>_photo_to_name` + `image.<name>_photo_to_name` | The last 10 motion/ring photos with a face (vision app); the image zooms in on the selected face |
+| `text.<name>_name_for_last_photo` + `button.<name>_teach_face` | Type who it is and press the button to teach the vision app that face |
 
 ## Snapshot history (optional, off by default)
 
@@ -61,9 +66,11 @@ Settings → Devices & services → **Qubo Doorbell** → **Configure**:
 | Clip length (seconds) | 15 | 5–60 |
 | Discard clips where nothing moves | on | Drop a clip if nothing moves once the live video starts; the photo is still kept |
 | Video size limit (MB) | 500 | Separate cap for clips; oldest clips deleted first |
+| Qubo vision app address | empty | Turns on person detection / face recognition (see below), e.g. `http://local-qubo-vision:8099` |
+| Don't save motion photos with no person in them | off | Needs the vision app |
 
 Photos and clips are saved as `media/<folder>/<YYYY-MM-DD>/<HH-MM-SS> <kind>.jpg` / `.mp4`, where kind is
-`ring`, `motion` or `person`, and can be browsed and played in **Media → My media**.
+`ring`, `motion` or `person` (or what the vision app saw, see below), and can be browsed and played in **Media → My media**.
 
 **How motion photos work.** Qubo's motion/person alerts don't include a downloadable photo (only a file
 path on the doorbell), so the integration briefly opens Qubo's cloud live stream, grabs one frame with
@@ -77,6 +84,34 @@ then live video starts 1–4 s later. Someone walking past is often gone by then
 doorway while the photo (that first frame) still caught them. On a day of HCD04C recordings 76 of 88 clips
 had no movement at all, and the `motion`/`person` label didn't tell them apart. With *Discard clips where
 nothing moves* on, those clips are dropped after a quick ffmpeg check and only the photo is saved.
+
+## Person detection and household faces (optional)
+
+Qubo's own `motion`/`person` labels are unreliable (many "person" photos show an empty corridor). The
+optional **Qubo vision** app ([`vision_app/`](vision_app/)) checks each motion photo locally, with OpenCV and
+models from OpenCV's model zoo (YOLOX-S for people, YuNet + SFace for faces; Apache-2.0/MIT). It runs on a
+Raspberry Pi 4 in a few seconds per photo and nothing leaves your network.
+
+1. Copy the `vision_app` folder to `/addons/qubo_vision` (shown as `/local_apps` in the SSH app) on your Home
+   Assistant, then Settings → Apps → App store → ⋮ → Check for updates → **Qubo vision** → Install → Start.
+2. In the integration options set *Qubo vision app address* to `http://local-qubo-vision:8099`.
+
+Motion photos are then named by what is in them: `HH-MM-SS person.jpg`, `HH-MM-SS nobody.jpg`, or the names
+of enrolled people (`HH-MM-SS Priya.jpg`). Every capture also fires **`qubo_doorbell_capture`** with
+`label`, `person`, `person_count`, `names`, `unknown_faces`, and `photo` / `clip` paths
+(`/media/local/...`, usable as `image:` in Companion app notifications).
+
+**Teaching faces, the easiest way: the Qubo faces card.** Edit a dashboard → Add card → search **Qubo faces**.
+It shows the last 10 faces as thumbnails; tap one, type the name (names already taught are suggested) and
+press *Teach face*. The result is shown in the card. **Without the card:** on the doorbell's device page, pick a photo in *Photo to name* (the newest
+is selected automatically; ring photos are checked too), check the zoomed face, type the name in *Name for
+photo* and press *Teach face*. **Teaching faces from older photos:** pick a few saved photos where a household member's face is clear and call the action
+`qubo_doorbell.enroll_face` with `name` and `photo` (path inside Media, e.g.
+`qubo_doorbell/2026-12-05/10-09-12 person.jpg`). The photo is copied to `/share/qubo_vision/faces/<name>/`;
+`qubo_doorbell.forget_face` deletes them again. Faces that match nobody are reported as `unknown` and never
+stored. Doorbell faces are small and often look down, so the match cutoff is strict: expect many visits by
+household members to be labelled just `person`, but a wrong name should be rare. Only enrol people who live
+with you; the camera also sees neighbours and visitors, so check your local rules on recording them.
 
 Every real-time event is also fired on the Home Assistant bus as **`qubo_event`**, so you can trigger
 automations on anything the doorbell sends.

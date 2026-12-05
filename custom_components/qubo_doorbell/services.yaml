@@ -1,0 +1,19 @@
+enroll_face:
+  fields:
+    name:
+      required: true
+      example: Priya
+      selector:
+        text:
+    photo:
+      required: true
+      example: qubo_doorbell/2026-12-05/10-09-12 person.jpg
+      selector:
+        text:
+forget_face:
+  fields:
+    name:
+      required: true
+      example: Priya
+      selector:
+        text:

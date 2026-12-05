@@ -25,12 +25,15 @@ from .const import (
     CONF_VIDEO_ENABLED,
     CONF_VIDEO_SECONDS,
     CONF_VIDEO_SKIP_STILL,
+    CONF_VISION_SKIP_EMPTY,
+    CONF_VISION_URL,
     DEFAULT_HISTORY_ENABLED,
     DEFAULT_MOTION_COOLDOWN,
     DEFAULT_MOTION_SNAPSHOTS,
     DEFAULT_VIDEO_ENABLED,
     DEFAULT_VIDEO_SECONDS,
     DEFAULT_VIDEO_SKIP_STILL,
+    DEFAULT_VISION_SKIP_EMPTY,
     DOMAIN,
     MOTION_CAUSES,
     RING_SNAPSHOT_WINDOW,
@@ -38,6 +41,8 @@ from .const import (
 )
 from . import clipcheck
 from .history import async_save_clip_to_history, async_save_to_history
+from .faces import announce
+from .vision import async_analyze, label_for
 
 _LOGGER = logging.getLogger(__name__)
 GRAB_TIMEOUT = 25
@@ -228,16 +233,33 @@ class MotionCapture:
                     pass  # best effort; Qubo closes the session when the socket drops
                 self._busy = False
             _LOGGER.debug("Qubo %s capture finished in %.1fs", kind, time.monotonic() - started)
-            if photo:
-                await async_save_to_history(self.hass, self.entry.entry_id, photo, "jpg", kind, when)
-            if clip_ok and self.entry.options.get(CONF_VIDEO_SKIP_STILL, DEFAULT_VIDEO_SKIP_STILL):
+            opts = self.entry.options
+            vision_url = (opts.get(CONF_VISION_URL) or "").strip()
+            vis = await async_analyze(self.hass, vision_url, photo) if photo and vision_url else None
+            label = label_for(vis, kind)
+            nobody = vis is not None and not vis.get("person")
+            photo_path = clip_path = None
+            if photo and nobody and opts.get(CONF_VISION_SKIP_EMPTY, DEFAULT_VISION_SKIP_EMPTY):
+                _LOGGER.info("Qubo %s photo not saved: no person in it", kind)
+            elif photo:
+                photo_path = await async_save_to_history(
+                    self.hass, self.entry.entry_id, photo, "jpg", label, when
+                )
+            if clip_ok and opts.get(CONF_VIDEO_SKIP_STILL, DEFAULT_VIDEO_SKIP_STILL):
                 if await self._async_clip_is_still(mp4):
                     _LOGGER.info("Qubo %s clip discarded: nothing moved once the stream was live", kind)
                     clip_ok = False
             if clip_ok:
-                clip_moved = bool(
-                    await async_save_clip_to_history(self.hass, self.entry.entry_id, mp4, kind, when)
+                # The photo is frame 0; someone may still walk in later, so an empty photo
+                # doesn't name the clip "nobody".
+                clip_path = await async_save_clip_to_history(
+                    self.hass, self.entry.entry_id, mp4, kind if nobody else label, when
                 )
+                clip_moved = bool(clip_path)
+            announce(
+                self.hass, self.entry.entry_id, self.uuid, self.device.info.name,
+                kind, label, vis, when, photo_path, clip_path,
+            )
         finally:
             # Runs on success, failure and cancellation, so no partial files pile up in tmp.
             if seconds and not clip_moved:

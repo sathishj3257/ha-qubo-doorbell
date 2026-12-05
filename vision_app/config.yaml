@@ -1,0 +1,15 @@
+name: Qubo vision
+version: "0.1.0"
+slug: qubo_vision
+description: "Person detection and household face recognition for Qubo doorbell photos (runs locally, OpenCV)."
+url: https://github.com/sathishj3257/ha-qubo-doorbell
+arch:
+  - aarch64
+  - amd64
+init: false
+startup: application
+boot: auto
+# No ports are published: the Qubo integration reaches it at http://local-qubo-vision:8099
+map:
+  - type: share
+    read_only: true

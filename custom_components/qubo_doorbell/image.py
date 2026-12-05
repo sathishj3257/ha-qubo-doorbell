@@ -17,11 +17,14 @@ from homeassistant.components.image import ImageEntity
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.util import dt as dt_util
 
-from .const import DOMAIN, RING_SNAPSHOT_WINDOW, SIGNAL_EVENT, SNAPSHOT_KEYS
+from .const import CONF_VISION_URL, DOMAIN, RING_SNAPSHOT_WINDOW, SIGNAL_EVENT, SNAPSHOT_KEYS
+from .faces import SIGNAL_CANDIDATES, announce, face_crop
+from .vision import async_analyze, label_for
 from .history import async_save_to_history
 from .entity import QuboEntity, is_camera_like
 
@@ -31,7 +34,16 @@ MAX_IMAGE_BYTES = 10 * 1024 * 1024
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback) -> None:
     rt = hass.data[DOMAIN][entry.entry_id]
-    async_add_entities(QuboSnapshotImage(hass, entry.entry_id, d) for d in rt.devices if is_camera_like(d))
+    cams = [d for d in rt.devices if is_camera_like(d)]
+    async_add_entities(
+        [QuboSnapshotImage(hass, entry.entry_id, d) for d in cams]
+        + [QuboFaceImage(hass, entry.entry_id, d) for d in cams]
+    )
+    # Replaced by "Photo to name" in 0.6.0 development; drop the old entity if it was created.
+    reg = er.async_get(hass)
+    for d in cams:
+        if old := reg.async_get_entity_id("image", DOMAIN, f"{d.info.uuid}_last_motion_photo"):
+            reg.async_remove(old)
 
 
 def _read_file(path: str) -> tuple[bytes, float] | None:
@@ -128,4 +140,63 @@ class QuboSnapshotImage(QuboEntity, ImageEntity):
         self.async_write_ha_state()
         _LOGGER.info("Stored new Qubo visitor snapshot (%s, %d bytes)", kind, len(data))
         ext = "png" if ctype == "image/png" else "jpg"
-        await async_save_to_history(self.hass, self._entry_id, data, ext, kind)
+        when = dt_util.now()
+        path = await async_save_to_history(self.hass, self._entry_id, data, ext, kind, when)
+        entry = self.hass.config_entries.async_get_entry(self._entry_id)
+        url = ((entry.options.get(CONF_VISION_URL) if entry else "") or "").strip()
+        if url:
+            # Ring photos usually show the visitor's face best; recognise them too.
+            vis = await async_analyze(self.hass, url, data)
+            if vis is not None:
+                announce(
+                    self.hass, self._entry_id, self._uuid, self._device.info.name,
+                    kind, label_for(vis, kind), vis, when, path, None,
+                )
+
+
+
+class QuboFaceImage(QuboEntity, ImageEntity):
+    """The face selected in 'Photo to name', zoomed in: the one 'Teach face' will learn."""
+
+    _attr_name = "Photo to name"
+    _attr_icon = "mdi:face-recognition"
+    _attr_content_type = "image/jpeg"
+
+    def __init__(self, hass: HomeAssistant, entry_id: str, device: Any) -> None:
+        QuboEntity.__init__(self, entry_id, device)
+        ImageEntity.__init__(self, hass)
+        self._attr_unique_id = f"{self._uuid}_photo_to_name"
+        self._image: bytes | None = None
+        self._shown: tuple[str, str] | None = None
+        self._attr_extra_state_attributes = {}
+
+    async def async_added_to_hass(self) -> None:
+        await super().async_added_to_hass()
+        self.async_on_remove(
+            async_dispatcher_connect(self.hass, f"{SIGNAL_CANDIDATES}_{self._entry_id}", self._handle)
+        )
+        await self._async_refresh()
+
+    async def async_image(self) -> bytes | None:
+        return self._image
+
+    @callback
+    def _handle(self) -> None:
+        self.hass.async_create_task(self._async_refresh(), f"{DOMAIN} face photo")
+
+    async def _async_refresh(self) -> None:
+        rt = self.hass.data[DOMAIN][self._entry_id]
+        item = rt.candidates.selected_item(self._uuid)
+        if item is None:
+            return
+        biggest = max(item["faces"], key=lambda f: f["box"][2] * f["box"][3])
+        key = (item["path"], biggest.get("name", ""))
+        if key == self._shown:
+            return
+        crop = await self.hass.async_add_executor_job(face_crop, item["path"], biggest["box"])
+        if crop is None:
+            return
+        self._image, self._shown = crop, key
+        self._attr_image_last_updated = dt_util.utcnow()
+        self._attr_extra_state_attributes = {"file": os.path.basename(item["path"]), "name": biggest.get("name")}
+        self.async_write_ha_state()

@@ -41,12 +41,44 @@
           "video_enabled": "Also save short video clips on motion / person",
           "video_seconds": "Clip length (seconds)",
           "video_skip_still": "Discard clips where nothing moves (the photo is still kept)",
-          "video_max_mb": "Video size limit (MB)"
+          "video_max_mb": "Video size limit (MB)",
+          "vision_url": "Qubo vision app address (optional)",
+          "vision_skip_empty": "Don't save motion photos with no person in them (needs the vision app)"
+        },
+        "data_description": {
+          "vision_url": "Leave empty to turn off person detection. With the Qubo vision app installed, use http://local-qubo-vision:8099"
         }
       }
     },
     "error": {
-      "invalid_folder": "Use a single folder name: letters, numbers, spaces, - _ . (no slashes)."
+      "invalid_folder": "Use a single folder name: letters, numbers, spaces, - _ . (no slashes).",
+      "invalid_url": "Use an address starting with http:// or https://"
+    }
+  },
+  "services": {
+    "enroll_face": {
+      "name": "Teach a face",
+      "description": "Teach the Qubo vision app a household member's face from a saved doorbell photo. Use a few photos per person, each with the face clearly visible. Only enroll people who live with you.",
+      "fields": {
+        "name": {
+          "name": "Name",
+          "description": "Person's name (letters, numbers, spaces, - _)."
+        },
+        "photo": {
+          "name": "Photo",
+          "description": "A saved doorbell photo, e.g. qubo_doorbell/2026-12-05/10-09-12 person.jpg (path inside Media)."
+        }
+      }
+    },
+    "forget_face": {
+      "name": "Forget a face",
+      "description": "Delete every enrolled photo of this person from the Qubo vision app.",
+      "fields": {
+        "name": {
+          "name": "Name",
+          "description": "Name used when the face was taught."
+        }
+      }
     }
   }
 }

@@ -40,3 +40,15 @@ DEFAULT_VIDEO_MAX_MB = 500
 # Drop clips where nothing moves (the photo is still kept); see clipcheck.py
 CONF_VIDEO_SKIP_STILL = "video_skip_still"
 DEFAULT_VIDEO_SKIP_STILL = True
+
+# Person detection / face recognition by the optional "Qubo vision" app (see vision_app/)
+CONF_VISION_URL = "vision_url"
+CONF_VISION_SKIP_EMPTY = "vision_skip_empty"
+DEFAULT_VISION_URL = ""
+DEFAULT_VISION_SKIP_EMPTY = False
+VISION_URL_HINT = "http://local-qubo-vision:8099"
+# Enrolled household faces: <FACES_DIR>/<Name>/*.jpg (shared with the app, read-only there)
+FACES_DIR = "/share/qubo_vision/faces"
+# Fired after every motion capture with the saved photo/clip and what vision found
+EVENT_CAPTURE = "qubo_doorbell_capture"
+SIGNAL_CAPTURE = f"{DOMAIN}_capture"
