@@ -22,6 +22,7 @@ automation:
     variables:
       video_on_ring: true   # false: photo and name only
       video_seconds: 60
+      photo_seconds: 20     # the photo stays at least this long after the video
     triggers:
       - trigger: state
         entity_id: binary_sensor.video_doorbell_pro_1_ring
@@ -57,7 +58,7 @@ automation:
                       - action: rest_command.deskbuddy_doorbell
                         data:
                           live: "http://192.0.2.10:8123{{ video.path }}"
-                          secs: "{{ video_seconds }}"
+                          secs: "{{ [video_seconds + photo_seconds, 300] | min }}"
                         continue_on_error: true
           - sequence:
               # A template, not a state trigger: true at once if the photo has already changed.
@@ -69,6 +70,8 @@ automation:
                 data:
                   url: >-
                     http://192.0.2.10:8123{{ state_attr('image.video_doorbell_pro_1_last_visitor', 'entity_picture') }}
+                  # Starts the screen's timer again, so it must outlast the video.
+                  secs: "{{ [video_seconds + photo_seconds, 300] | min if video_on_ring else '' }}"
                 continue_on_error: true
           - sequence:
               - wait_for_trigger:

@@ -17,8 +17,8 @@ RING = "binary_sensor.video_doorbell_pro_1_ring"
 IMAGE = "image.video_doorbell_pro_1_last_visitor"
 BASE = "http://192.0.2.10:8123"
 PICTURE = "/api/image_proxy/image.video_doorbell_pro_1_last_visitor?token=t&state=1"
-PHOTO = {"url": BASE + PICTURE}
-LIVE = {"live": BASE + "/api/qubo_doorbell/live/abc", "secs": 60}
+PHOTO = {"url": BASE + PICTURE, "secs": 80}  # 60 of video, then the photo for at least 20
+LIVE = {"live": BASE + "/api/qubo_doorbell/live/abc", "secs": 80}
 
 
 @pytest.fixture
@@ -122,7 +122,7 @@ async def test_video_off_is_photo_only(hass, desk):
     await settle(hass)
     name_arrives(hass, [])
     await hass.async_block_till_done()
-    assert calls == [{"ring": 1}, PHOTO]
+    assert calls == [{"ring": 1}, {**PHOTO, "secs": ""}]  # the usual photo time
 
 
 async def test_no_new_photo(hass, desk):

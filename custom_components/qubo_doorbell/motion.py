@@ -237,7 +237,7 @@ class MotionCapture:
             sub: Subscription | None = None
             try:
                 # Joins an already open stream (live view), whatever its quality.
-                sub = self.owner.subscribe("high")
+                sub = self.owner.subscribe("high", sound=bool(seconds))
                 if seconds:
                     await self.hass.async_add_executor_job(lambda: os.makedirs(tmp_dir, exist_ok=True))
                     clip_ok = await _record(sub, seconds, jpg, mp4)

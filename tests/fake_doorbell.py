@@ -3,7 +3,8 @@
 The media is made once by ffmpeg, which *publishes* it into this server (H.264 + AAC, 10 fps,
 GOP 30). Players then get it paced like the real thing: one buffered frame at once, a gap,
 then live video and audio. Faults are chosen per URL: ?gap=1.5&die=4&freeze=6
-(die: close the socket after that many seconds; freeze: stop sending but keep it open).
+(sound=1: the sound runs from the start, only the picture has the gap, as the real one does;
+die: close the socket after that many seconds; freeze: stop sending but keep it open).
 """
 from __future__ import annotations
 
@@ -129,9 +130,15 @@ class FakeDoorbell:
         try:
             _sdp, timeline = self.media[quality]
             first_ts = timeline[0][2][4:8]
+            if faults.get("sound"):
+                timeline = sorted(
+                    timeline, key=lambda x: x[0] + (gap if x[1] == 0 and x[2][4:8] != first_ts else 0)
+                )
             for at, ch, data in timeline:
                 early = ch == 0 and data[4:8] == first_ts
-                if not early:  # everything after the buffered frame is live: shifted by the gap
+                if ch and faults.get("sound"):
+                    pass
+                elif not early:  # everything after the buffered frame is live: shifted by the gap
                     at += gap
                     rate = 90000 if ch == 0 else 16000
                     ts = (struct.unpack("!I", data[4:8])[0] + int(gap * rate)) & 0xFFFFFFFF

@@ -116,6 +116,22 @@ async def test_motion_clip_is_like_before(rig, tmp_path):
     assert rig.device.stopped == ["high"]
 
 
+@pytest.mark.parametrize("joins_live", [False, True])
+async def test_clip_keeps_the_sound_before_the_first_picture(rig, tmp_path, joins_live):
+    """ffmpeg passes the first picture on late; the sound it sends before that is part of the clip."""
+    await v060_capture(rig.doorbell.url("high", gap=3, sound=1), 6, tmp_path / "old.jpg", tmp_path / "old.mp4")
+    rig.device.faults = [{"gap": 3, "sound": 1}]
+    if joins_live:
+        await rig.start_live(quality="high")
+    rig.motion()
+    await rig.capture_done()
+    await rig.hass.async_block_till_done()
+    old, new = await probe(tmp_path / "old.mp4"), await probe(rig.saved("mp4")[0])
+    assert float(new["audio"]["start_time"]) < 0.2
+    assert int(new["audio"]["nb_read_frames"]) >= int(old["audio"]["nb_read_frames"]) - 3
+    assert new["duration"] == pytest.approx(old["duration"], abs=0.2)
+
+
 async def test_photo_only(rig):
     rig.hass.config_entries.async_update_entry(rig.entry, options={**rig.entry.options, "video_enabled": False})
     await rig.hass.async_block_till_done()

@@ -35,6 +35,7 @@ CLOSE_GRACE = 3
 # Events this soon after we closed the stream are still taken as caused by us.
 OWN_STREAM_GRACE = 5
 MAX_GOP_BYTES = 6 * 1024 * 1024
+MAX_LEAD_BYTES = 1024 * 1024
 MAX_QUEUE_BYTES = 12 * 1024 * 1024
 STOP_TIMEOUT = 10
 TS_PACKET = 188
@@ -87,8 +88,9 @@ async def feed(sub: Subscription, proc: asyncio.subprocess.Process) -> int:
 class Subscription:
     """One consumer's queue of MPEG-TS data. A slow one loses data up to the next keyframe."""
 
-    def __init__(self, leave: Any) -> None:
+    def __init__(self, leave: Any, sound: bool = False) -> None:
         self._leave = leave
+        self.sound = sound  # wants the sound that arrives ahead of the first picture
         self._queue: deque[bytes] = deque()
         self._size = 0
         self._wake = asyncio.Event()
@@ -200,34 +202,51 @@ class _Session:
         self.task: asyncio.Task | None = None
         self.close_timer: asyncio.TimerHandle | None = None
         self.gop = bytearray()  # since the last keyframe
+        # What came before the first keyframe. ffmpeg passes the first picture on up to 3 s late,
+        # with the sound of those seconds in front of it.
+        self.lead = bytearray()
+        self.seen_keyframe = False
         self.splitter = TsSplitter()
 
     def reset(self) -> None:
         self.gop = bytearray()
+        self.lead = bytearray()
+        self.seen_keyframe = False
         self.splitter = TsSplitter()
         for sub in self.subs:
             sub.waiting_keyframe = True
 
+    def _start(self, sub: Subscription, data: bytes) -> None:
+        """The first piece for a consumer: tables, sound in front if wanted, then a keyframe."""
+        lead = bytes(self.lead) if sub.sound else b""
+        sub.push(self.splitter.pat + self.splitter.pmt + lead + data)
+
     def add(self, sub: Subscription) -> None:
         if self.gop:
-            sub.push(self.splitter.pat + self.splitter.pmt + bytes(self.gop))
+            self._start(sub, bytes(self.gop))
             sub.waiting_keyframe = False
         self.subs.add(sub)
 
     def data(self, chunk: bytes) -> None:
         for key, piece in self.splitter.feed(chunk):
             if key:
+                if self.seen_keyframe:
+                    self.lead = bytearray()  # belongs to the first keyframe only
+                self.seen_keyframe = True
                 self.gop = bytearray(piece)
             elif self.gop:
                 self.gop += piece
                 if len(self.gop) > MAX_GOP_BYTES:
                     self.gop = bytearray()
+                    self.lead = bytearray()
+            elif not self.seen_keyframe and len(self.lead) + len(piece) <= MAX_LEAD_BYTES:
+                self.lead += piece
             for sub in self.subs:
                 if not sub.waiting_keyframe:
                     sub.push(piece)
                 elif key:
                     sub.waiting_keyframe = False
-                    sub.push(self.splitter.pat + self.splitter.pmt + piece)
+                    self._start(sub, piece)
 
     def end(self) -> None:
         if self.close_timer:
@@ -261,10 +280,10 @@ class StreamOwner:
         return time.monotonic() - self._yielded_at < VIEWER_GRACE
 
     @callback
-    def subscribe(self, quality: str) -> Subscription:
+    def subscribe(self, quality: str, sound: bool = False) -> Subscription:
         """Join the stream, opening it at this quality if it isn't open."""
         session = self._session
-        sub = Subscription(self._leave)
+        sub = Subscription(self._leave, sound)
         if session is None:
             session = self._session = _Session(quality)
             session.add(sub)
