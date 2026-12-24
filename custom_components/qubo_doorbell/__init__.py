@@ -9,7 +9,7 @@ import time
 from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import CONF_EMAIL, CONF_PASSWORD, Platform
+from homeassistant.const import CONF_EMAIL, CONF_PASSWORD, EVENT_HOMEASSISTANT_STOP, Platform
 import voluptuous as vol
 
 from homeassistant.core import HomeAssistant, ServiceCall, ServiceResponse, SupportsResponse, callback
@@ -26,7 +26,9 @@ from .entity import is_camera_like
 from .card import async_register_card
 from .faces import FaceCandidates, async_backfill
 from .history import history_base
+from .live import async_setup_live, end_sessions
 from .motion import MotionCapture
+from .stream import StreamOwner
 from .vision import async_enroll_file, async_reload_all, checked_name, forget_face, resolve_media_file
 
 _LOGGER = logging.getLogger(__name__)
@@ -43,7 +45,7 @@ FORGET_SCHEMA = vol.Schema({vol.Required("name"): cv.string})
 
 
 async def async_setup(hass: HomeAssistant, config: dict) -> bool:
-    """Register the face enrolment actions (used by the optional Qubo vision app)."""
+    """Register the live view and the face enrolment actions (for the optional Qubo vision app)."""
 
     async def _enroll(call: ServiceCall) -> ServiceResponse:
         src = await hass.async_add_executor_job(resolve_media_file, hass, call.data["photo"])
@@ -60,6 +62,7 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
 
     hass.services.async_register(DOMAIN, "enroll_face", _enroll, ENROLL_SCHEMA, SupportsResponse.OPTIONAL)
     hass.services.async_register(DOMAIN, "forget_face", _forget, FORGET_SCHEMA, SupportsResponse.OPTIONAL)
+    async_setup_live(hass)
     integration = await async_get_integration(hass, DOMAIN)
     await async_register_card(hass, str(integration.version or "0"))
     return True
@@ -73,6 +76,9 @@ class QuboRuntime:
         self.client = client
         self.devices = devices
         self.listener: Any = None
+        # One live-stream owner per camera.
+        self.owners: dict[str, StreamOwner] = {}
+        self.captures: list[MotionCapture] = []
         self.events: deque[dict[str, Any]] = deque(maxlen=MAX_EVENT_LOG)
         self.connected = False
         # Recent photos with faces (for naming), and the name typed per camera.
@@ -206,8 +212,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     entry.async_on_unload(entry.add_update_listener(_async_options_updated))
     for d in devices:
         if is_camera_like(d) and hasattr(d, "start_stream"):
-            cap = MotionCapture(hass, entry, d)
+            owner = rt.owners[d.info.uuid] = StreamOwner(hass, entry, d)
+            entry.async_on_unload(async_dispatcher_connect(hass, f"{SIGNAL_EVENT}_{entry.entry_id}", owner.handle))
+            cap = MotionCapture(hass, entry, d, owner)
             entry.async_on_unload(async_dispatcher_connect(hass, f"{SIGNAL_EVENT}_{entry.entry_id}", cap.handle))
+            rt.captures.append(cap)
+
+    @callback
+    def _stop_live(_event: Any) -> None:
+        end_sessions(hass, rt.owners.values())  # open viewers would delay the shutdown
+
+    entry.async_on_unload(hass.bus.async_listen(EVENT_HOMEASSISTANT_STOP, _stop_live))
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     vision_url = (entry.options.get(CONF_VISION_URL) or "").strip()
     base = history_base(hass, entry.options)
@@ -238,6 +253,13 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Stop the listener and unload platforms."""
     ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     rt: QuboRuntime | None = hass.data.get(DOMAIN, {}).pop(entry.entry_id, None)
+    if rt:
+        for cap in rt.captures:
+            await cap.async_stop()
+        for session in end_sessions(hass, rt.owners.values()):
+            await session.async_wait_closed()
+        for owner in rt.owners.values():
+            await owner.async_shutdown()
     if rt and rt.listener:
         await _stop_listener(rt.listener)
     return ok

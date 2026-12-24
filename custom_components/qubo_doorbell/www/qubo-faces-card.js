@@ -156,7 +156,7 @@ class QuboFacesCard extends HTMLElement {
     btn.disabled = true;
     btn.textContent = "Teaching…";
     try {
-      const res = await this._hass.callWS({ type: "qubo_doorbell/teach", id: p.id, name });
+      const res = await this._hass.callWS({ type: "qubo_doorbell/teach", photo: p.id, name });
       await this._load(true);
       this._status(`Saved as ${res.name}` + (res.photos ? ` (${res.photos} photos of ${res.name} now).` : "."), "ok");
     } catch (err) {

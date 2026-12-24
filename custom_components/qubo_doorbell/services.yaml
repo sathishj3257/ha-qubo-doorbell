@@ -17,3 +17,43 @@ forget_face:
       example: Priya
       selector:
         text:
+start_live:
+  fields:
+    device:
+      selector:
+        device:
+          integration: qubo_doorbell
+    seconds:
+      default: 60
+      selector:
+        number:
+          min: 5
+          max: 300
+          unit_of_measurement: s
+    quality:
+      default: low
+      selector:
+        select:
+          options:
+            - low
+            - high
+    width:
+      default: 172
+      selector:
+        number:
+          min: 16
+          max: 640
+          unit_of_measurement: px
+    height:
+      default: 252
+      selector:
+        number:
+          min: 16
+          max: 640
+          unit_of_measurement: px
+    jpeg_quality:
+      default: 85
+      selector:
+        number:
+          min: 1
+          max: 100

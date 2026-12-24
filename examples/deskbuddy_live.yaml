@@ -1,0 +1,116 @@
+# DeskBuddy (ESP32 desk screen): photo, live video and visitor name on a doorbell press.
+# Needs Qubo Doorbell 0.7.0 or newer. Three blocks:
+#   1. rest_command  -> configuration.yaml (merge into an existing rest_command: section)
+#   2. automation    -> automations.yaml (replaces the automation with the same id)
+#   3. script        -> scripts.yaml
+# Change the two addresses if yours differ: DeskBuddy (deskbuddy.local) and Home Assistant
+# as DeskBuddy reaches it (192.0.2.10 is only a placeholder; plain http, DeskBuddy can't do https).
+
+rest_command:
+  deskbuddy_doorbell:
+    url: http://deskbuddy.local/api/doorbell
+    method: post
+    content_type: application/x-www-form-urlencoded
+    payload: >-
+      ring={{ ring | default(0) }}&title={{ title | default('') | urlencode }}&url={{ url | default('') | urlencode }}&live={{ live | default('') | urlencode }}&secs={{ secs | default('') }}
+    timeout: 10
+
+automation:
+  - id: deskbuddy_doorbell_photo
+    alias: "DeskBuddy: show who is at the door"
+    mode: restart
+    variables:
+      video_on_ring: true   # false: photo and name only
+      video_seconds: 60
+      photo_seconds: 20     # the photo stays at least this long after the video
+    triggers:
+      - trigger: state
+        entity_id: binary_sensor.video_doorbell_pro_1_ring
+        from: "off"
+        to: "on"
+    conditions: []
+    actions:
+      # What the photo looked like before this ring, taken first: the new one may arrive
+      # while the video is still being started.
+      - variables:
+          photo_before: "{{ states('image.video_doorbell_pro_1_last_visitor') }}"
+      - action: rest_command.deskbuddy_doorbell
+        data:
+          ring: 1
+        continue_on_error: true
+      # The photo and the name are followed side by side, so neither event can be missed
+      # while the other work is going on.
+      - parallel:
+          - sequence:
+              - if:
+                  - condition: template
+                    value_template: "{{ video_on_ring }}"
+                then:
+                  - action: qubo_doorbell.start_live
+                    data:
+                      seconds: "{{ video_seconds }}"
+                    response_variable: video
+                    continue_on_error: true
+                  - if:
+                      - condition: template
+                        value_template: "{{ video is defined and video.path is defined }}"
+                    then:
+                      - action: rest_command.deskbuddy_doorbell
+                        data:
+                          live: "http://192.0.2.10:8123{{ video.path }}"
+                          secs: "{{ [video_seconds + photo_seconds, 300] | min }}"
+                        continue_on_error: true
+          - sequence:
+              # A template, not a state trigger: true at once if the photo has already changed.
+              - wait_template: >-
+                  {{ states('image.video_doorbell_pro_1_last_visitor') not in [photo_before, 'unknown', 'unavailable'] }}
+                timeout: 25
+                continue_on_timeout: false
+              - action: rest_command.deskbuddy_doorbell
+                data:
+                  url: >-
+                    http://192.0.2.10:8123{{ state_attr('image.video_doorbell_pro_1_last_visitor', 'entity_picture') }}
+                  # Starts the screen's timer again, so it must outlast the video.
+                  secs: "{{ [video_seconds + photo_seconds, 300] | min if video_on_ring else '' }}"
+                continue_on_error: true
+          - sequence:
+              - wait_for_trigger:
+                  - trigger: event
+                    event_type: qubo_doorbell_capture
+                    event_data:
+                      qubo_kind: ring
+                timeout: 45
+                continue_on_timeout: false
+              - if:
+                  - condition: template
+                    value_template: "{{ wait.trigger.event.data.names | count > 0 }}"
+                then:
+                  - action: rest_command.deskbuddy_doorbell
+                    data:
+                      title: "{{ wait.trigger.event.data.names | join(', ') }}"
+                    continue_on_error: true
+
+script:
+  deskbuddy_show_live_doorbell:
+    alias: "DeskBuddy: show live doorbell"
+    mode: restart
+    fields:
+      seconds:
+        name: Seconds
+        default: 60
+        selector:
+          number:
+            min: 5
+            max: 300
+    sequence:
+      - variables:
+          duration: "{{ seconds | default(60) | int }}"
+      - action: qubo_doorbell.start_live
+        data:
+          seconds: "{{ duration }}"
+        response_variable: video
+      - action: rest_command.deskbuddy_doorbell
+        data:
+          title: Front door
+          live: "http://192.0.2.10:8123{{ video.path }}"
+          secs: "{{ duration }}"

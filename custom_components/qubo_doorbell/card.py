@@ -82,13 +82,14 @@ async def ws_faces(hass: HomeAssistant, connection: websocket_api.ActiveConnecti
 
 
 @websocket_api.websocket_command(
-    {vol.Required("type"): f"{DOMAIN}/teach", vol.Required("id"): str, vol.Required("name"): str}
+    {vol.Required("type"): f"{DOMAIN}/teach", vol.Required("photo"): str, vol.Required("name"): str}
 )
 @websocket_api.require_admin
 @websocket_api.async_response
 async def ws_teach(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
     # Only photos the card was offered can be taught (never an arbitrary path).
-    match = next(((e, i) for e, i in _all_items(hass) if i["path"] == msg["id"]), None)
+    # ("photo", not "id": HA uses msg["id"] for its own message number.)
+    match = next(((e, i) for e, i in _all_items(hass) if i["path"] == msg["photo"]), None)
     if match is None:
         connection.send_error(msg["id"], "not_found", "That photo is no longer in the list. Refresh the card.")
         return
