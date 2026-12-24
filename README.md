@@ -51,6 +51,8 @@ there revokes access (Home Assistant will then ask you to sign in again).
 | `select.<name>_photo_to_name` + `image.<name>_photo_to_name` | The last 10 motion/ring photos with a face (vision app); the image zooms in on the selected face |
 | `text.<name>_name_for_last_photo` + `button.<name>_teach_face` | Type who it is and press the button to teach the vision app that face |
 
+Plus the action `qubo_doorbell.start_live`: [live video](#live-video-on-a-small-screen) for a small screen.
+
 ## Snapshot history (optional, off by default)
 
 Settings → Devices & services → **Qubo Doorbell** → **Configure**:
@@ -84,6 +86,43 @@ then live video starts 1–4 s later. Someone walking past is often gone by then
 doorway while the photo (that first frame) still caught them. On a day of HCD04C recordings 76 of 88 clips
 had no movement at all, and the `motion`/`person` label didn't tell them apart. With *Discard clips where
 nothing moves* on, those clips are dropped after a quick ffmpeg check and only the photo is saved.
+
+## Live video on a small screen
+
+The action `qubo_doorbell.start_live` turns the doorbell's live stream into Motion JPEG
+(`multipart/x-mixed-replace`), which small devices such as an ESP32 with a display can show. It returns at
+once, with a response:
+
+```yaml
+action: qubo_doorbell.start_live
+data:
+  seconds: 60          # 5-300, default 60
+response_variable: video
+# video.path -> /api/qubo_doorbell/live/<random token>, video.expires_in, video.seconds
+```
+
+| Field | Default | |
+|---|---|---|
+| `device` | the only camera | needed with more than one |
+| `seconds` | 60 | the session ends after this |
+| `quality` | `low` | `low` (480x640) or `high` (1312x2304) source stream; an open stream is used as it is |
+| `width` / `height` | 172 / 252 | picture size, cropped from the centre |
+| `jpeg_quality` | 85 | 1-100 |
+
+- **The path is the key.** It works without a Home Assistant login, so anyone on your network who has it can
+  watch until it ends. It is unguessable, new for every call, and allows one viewer (a reconnect replaces the
+  old connection). The session also ends if nobody connects within 15 s or the viewer is gone for 5 s. A new
+  call ends the previous session.
+- **One stream, shared.** Qubo allows one viewer of the cloud stream. The integration holds it once and shares
+  it between the live view and the motion photo / clip, which work during a live view too. A clip that joins
+  an open stream has that stream's quality, and starts from its last keyframe (up to 3 s earlier).
+- **The Qubo app wins.** If the stream breaks within 150 s it is not reopened (most likely you opened the
+  app). A longer one has probably reached Qubo's session limit and is renewed. Starting a live view while you
+  are already watching in the app may take the stream away from the app.
+- The first picture takes a few seconds while Qubo's stream starts. Expect about 10 pictures per second.
+
+[`examples/deskbuddy_live.yaml`](examples/deskbuddy_live.yaml) shows the whole doorbell flow: ring, live
+video, then the visitor's photo and name.
 
 ## Person detection and household faces (optional)
 
@@ -138,9 +177,11 @@ adds the visitor photo a few seconds later.
 - Snapshot links are pre-signed, expiring URLs from Qubo's storage. Anyone holding a link can open it until it
   expires — don't post them publicly.
 - The integration only subscribes to Qubo's `monitor` MQTT topics (no control channel).
+- The live view needs no login, only its short-lived random path, and is plain HTTP on your local network. Don't
+  share the path.
 
 ## Not (yet) supported
-- Live video stream (Qubo's cloud stream allows one viewer at a time).
+- A live camera entity in the dashboard (live video is only offered through `start_live`, above).
 - Answering / two-way talk.
 
 ## Credits

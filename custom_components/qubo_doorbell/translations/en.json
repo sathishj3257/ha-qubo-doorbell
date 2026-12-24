@@ -79,6 +79,36 @@
           "description": "Name used when the face was taught."
         }
       }
+    },
+    "start_live": {
+      "name": "Start live view",
+      "description": "Open the doorbell's live video as Motion JPEG for a small screen. Returns a short-lived path that works without a Home Assistant login, for one viewer at a time.",
+      "fields": {
+        "device": {
+          "name": "Doorbell",
+          "description": "Needed only if you have more than one Qubo camera."
+        },
+        "seconds": {
+          "name": "Duration",
+          "description": "The session ends after this many seconds."
+        },
+        "quality": {
+          "name": "Stream quality",
+          "description": "Quality to open the doorbell's stream with. A stream that is already open is used as it is."
+        },
+        "width": {
+          "name": "Width",
+          "description": "Picture width. The video is cropped from the centre to fill it."
+        },
+        "height": {
+          "name": "Height",
+          "description": "Picture height."
+        },
+        "jpeg_quality": {
+          "name": "JPEG quality",
+          "description": "Higher looks better and makes bigger frames."
+        }
+      }
     }
   }
 }
